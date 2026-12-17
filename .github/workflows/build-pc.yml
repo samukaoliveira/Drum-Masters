@@ -1,0 +1,53 @@
+name: Build PC downloads
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot and release templates
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot-bin
+          chmod +x /tmp/godot-bin/Godot_v4.8-stable_linux.x86_64
+          echo /tmp/godot-bin >> "$GITHUB_PATH"
+          curl -fsSL -o /tmp/templates.tpz https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+          python3 - <<'PY'
+          import pathlib, zipfile
+          dest = pathlib.Path.home() / '.local/share/godot/export_templates/4.8.stable'
+          dest.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile('/tmp/templates.tpz') as archive:
+              for name in ('version.txt', 'windows_debug_x86_64.exe', 'windows_release_x86_64.exe', 'linux_debug.x86_64', 'linux_release.x86_64'):
+                  with archive.open('templates/' + name) as source, (dest / name).open('wb') as target:
+                      import shutil
+                      shutil.copyfileobj(source, target)
+          PY
+      - name: Test and export
+        run: |
+          set -euo pipefail
+          GODOT=Godot_v4.8-stable_linux.x86_64
+          "$GODOT" --headless --editor --import --quit
+          "$GODOT" --headless --script res://tests/run_tests.gd
+          mkdir -p build/windows build/linux
+          "$GODOT" --headless --export-release "Windows Desktop" build/windows/DrumMasters.exe
+          "$GODOT" --headless --export-release "Linux/X11" build/linux/DrumMasters.x86_64
+          test -s build/windows/DrumMasters.exe
+          test -s build/linux/DrumMasters.x86_64
+          chmod +x build/linux/DrumMasters.x86_64
+          build/linux/DrumMasters.x86_64 --headless --quit-after 120 -- --demo 2>&1 | tee /tmp/smoke.log
+          ! grep -E 'SCRIPT ERROR|ERROR:' /tmp/smoke.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DrumMasters-Windows
+          path: build/windows/
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DrumMasters-Linux
+          path: build/linux/
+          retention-days: 14

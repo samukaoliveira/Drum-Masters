@@ -1,0 +1,32 @@
+name: Validate Godot project
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot
+        run: |
+          curl -fsSL -o /tmp/godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot-bin
+          chmod +x /tmp/godot-bin/Godot_v4.8-stable_linux.x86_64
+          echo /tmp/godot-bin >> "$GITHUB_PATH"
+      - name: Import and test
+        run: |
+          set -o pipefail
+          GODOT=Godot_v4.8-stable_linux.x86_64
+          "$GODOT" --headless --editor --import --quit
+          "$GODOT" --headless --script res://tests/run_tests.gd 2>&1 | tee tests.log
+          ! grep -E 'SCRIPT ERROR|ERROR:' tests.log
+      - name: Validate export pack
+        run: |
+          set -o pipefail
+          GODOT=Godot_v4.8-stable_linux.x86_64
+          "$GODOT" --headless --export-pack "Windows Desktop" /tmp/DrumMasters.pck
+          cd /tmp
+          "$GODOT" --headless --main-pack /tmp/DrumMasters.pck --quit-after 120 -- --demo 2>&1 | tee pack.log
+          ! grep -E 'SCRIPT ERROR|ERROR:' pack.log
