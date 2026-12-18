@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   export:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -37,9 +37,23 @@ jobs:
       - name: Configure SDK and test signing
         run: |
           set -euo pipefail
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK unavailable}}"
-          export ANDROID_HOME="$SDK"
-          sdkmanager --install "platform-tools" "build-tools;36.1.0" "platforms;android-36"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
+          mkdir -p "$SDK"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -path '*/bin/sdkmanager' 2>/dev/null | sort -Vr | head -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/android-cli.zip
+            unzip -q /tmp/android-cli.zip -d /tmp/android-cli
+            mkdir -p "$SDK/cmdline-tools"
+            mv /tmp/android-cli/cmdline-tools "$SDK/cmdline-tools/12.0"
+            SDKMANAGER="$SDK/cmdline-tools/12.0/bin/sdkmanager"
+          fi
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$SDK" "$SDK" >> "$GITHUB_ENV"
+          (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null)
+          "$SDKMANAGER" --sdk_root="$SDK" --install "platform-tools" "build-tools;36.1.0" "platforms;android-36"
           mkdir -p "$HOME/.android" "$HOME/.config/godot"
           KEYSTORE="$HOME/.android/debug.keystore"
           if [ ! -f "$KEYSTORE" ]; then
