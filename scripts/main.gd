@@ -11,6 +11,8 @@ const UI = preload("res://scripts/interface.gd")
 const SETTINGS = "user://drum_masters.cfg"
 const DEFAULT_SONG = "res://assets/songs/neon_circuit.mid"
 
+var mobile_ui := OS.get_name() == "Android" or OS.get_cmdline_user_args().has("--mobile-ui")
+var app_suspended := false
 var stage
 var ui
 var backing: AudioStreamPlayer
@@ -48,12 +50,14 @@ var cal_offsets = []
 func _ready():
 	load_settings()
 	stage = STAGE.new()
+	stage.mobile_quality = mobile_ui
 	add_child(stage)
 	stage.auto_orbit = ui_camera
 	stage.set_accent(MODEL.PLAYERS[selected_player].color)
 	var layer = CanvasLayer.new()
 	add_child(layer)
 	ui = UI.new()
+	ui.mobile = mobile_ui
 	layer.add_child(ui)
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.action.connect(on_action)
@@ -70,7 +74,7 @@ func _ready():
 	file_dialog.title = "Importar música MIDI"
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	file_dialog.filters = PackedStringArray(["*.mid, *.midi ; Arquivos MIDI"])
+	file_dialog.filters = PackedStringArray(["*.mid, *.midi ; Arquivos MIDI ; audio/midi, audio/x-midi"])
 	file_dialog.use_native_dialog = true
 	add_child(file_dialog)
 	file_dialog.file_selected.connect(import_song)
@@ -78,8 +82,8 @@ func _ready():
 	var paths = settings.get_value("library", "paths", PackedStringArray())
 	for path in paths:
 		if FileAccess.file_exists(path):
-			add_song(path, path.get_file().get_basename())
-	if DisplayServer.get_name() != "headless": refresh_midi(false)
+			add_song(path, path.get_file().get_basename().rsplit("_", true, 1)[0] if OS.get_name() == "Android" else path.get_file().get_basename())
+	if DisplayServer.get_name() != "headless" and OS.get_name() != "Android": refresh_midi(false)
 	apply_volume()
 	show_menu()
 	if OS.get_cmdline_user_args().has("--demo"):
@@ -126,13 +130,18 @@ func apply_volume():
 func add_song(path: String, title: String) -> bool:
 	for s in songs:
 		if s.path == path: return false
-	if not FileAccess.file_exists(path):
-		notice = "Arquivo MIDI não encontrado."
+	var file = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		notice = "Não foi possível abrir o arquivo MIDI."
 		return false
-	var bytes = FileAccess.get_file_as_bytes(path)
-	if bytes.size() > 16000000:
+	if file.get_length() > 16000000:
 		notice = "Arquivo MIDI excede 16 MB."
 		return false
+	var bytes = file.get_buffer(file.get_length())
+	file.close()
+	return add_song_bytes(path, title, bytes)
+
+func add_song_bytes(path: String, title: String, bytes: PackedByteArray) -> bool:
 	var parsed = MIDI.parse(bytes)
 	if parsed.has("error"):
 		notice = parsed.error
@@ -149,12 +158,63 @@ func add_song(path: String, title: String) -> bool:
 	return true
 
 func import_song(path: String):
-	if add_song(path, path.get_file().get_basename()):
+	var imported := false
+	if OS.get_name() == "Android":
+		imported = import_mobile_song(path)
+	else:
+		imported = add_song(path, path.get_file().get_basename())
+	if imported:
 		selected_song = songs.size() - 1
 		save_settings()
 	show_menu()
 
+# Android's picker returns a temporary content URI. Keep a private copy
+# so imported songs remain available after the app restarts.
+func import_mobile_song(path: String) -> bool:
+	var file = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		notice = "Não foi possível ler o arquivo selecionado."
+		return false
+	if file.get_length() > 16000000:
+		notice = "Arquivo MIDI excede 16 MB."
+		return false
+	var bytes = file.get_buffer(file.get_length())
+	file.close()
+	var title = path.uri_decode().get_file().get_basename().get_slice(":", 1)
+	if title.is_empty(): title = path.uri_decode().get_file().get_basename()
+	if title.is_empty() or title.is_valid_int(): title = "Música MIDI"
+	var hash = HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256)
+	hash.update(bytes)
+	var digest = hash.finish().hex_encode().substr(0, 12)
+	title = title.validate_filename().substr(0, 64)
+	var dest = "user://songs/%s_%s.mid" % [title, digest]
+	for song in songs:
+		if song.path == dest:
+			notice = "Esta música já está na biblioteca."
+			return false
+	if not add_song_bytes(dest, title, bytes):
+		return false
+	var err = DirAccess.make_dir_recursive_absolute("user://songs")
+	var output = FileAccess.open(dest, FileAccess.WRITE) if err == OK else null
+	if output == null:
+		songs.pop_back()
+		notice = "Não foi possível salvar a música no aplicativo."
+		return false
+	var written = output.store_buffer(bytes)
+	output.close()
+	if not written:
+		songs.pop_back()
+		DirAccess.remove_absolute(dest)
+		notice = "Falha ao gravar a música no armazenamento."
+		return false
+	return true
+
 func refresh_midi(show_error := true):
+	if OS.get_name() == "Android":
+		midi_names = []
+		if show_error: notice = "Entrada MIDI externa ainda não disponível no Android."
+		return
 	# Some Linux environments have no ALSA sequencer. Opening it in Godot
 	# can fail before the backend returns an error.
 	if OS.get_name() == "Linux":
@@ -212,6 +272,24 @@ func on_action(action: String, value):
 			start_session(false)
 		"demo":
 			start_session(true)
+		"pad":
+			strike(int(value.lane), float(value.velocity))
+		"calibration_tap":
+			if state == "calibrating": calibration_tap()
+		"pause":
+			pause_session()
+		"orbit":
+			ui_camera = false
+			stage.auto_orbit = false
+			stage.orbit = clampf(stage.orbit + float(value), -1.15, 1.25)
+			save_settings()
+		"orbit_auto":
+			ui_camera = not ui_camera
+			stage.auto_orbit = ui_camera
+			save_settings()
+		"diagnostics":
+			ui.debug_visible = not ui.debug_visible
+			ui.queue_redraw()
 		"resume":
 			resume_session()
 		"menu":
@@ -318,6 +396,7 @@ func finish_render():
 	cached_stream = stream
 	cached_key = str(selected_song) + ":" + str(session_guide)
 	begin_play(stream)
+	if app_suspended: pause_session()
 
 func begin_play(stream: AudioStreamWAV):
 	state = "playing"
@@ -400,7 +479,39 @@ func dispatch_pending(t: float):
 		stage.trigger(item.lane, item.limb)
 		play_hit(item.lane, item.velocity)
 
+func _notification(what: int):
+	if ui == null or backing == null: return
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if OS.get_name() != "Android": return
+		app_suspended = true
+		if state == "playing": pause_session()
+		elif state == "calibrating":
+			backing.stop()
+			show_menu()
+	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		app_suspended = false
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		match state:
+			"playing": pause_session()
+			"paused": show_menu()
+			"results", "calibrating": show_menu()
+			"menu":
+				if tab != "music":
+					tab = "music"
+					show_menu()
+				else:
+					get_tree().quit()
+
 func _input(event: InputEvent):
+	# Touch-down, not release: independent pointer indices allow chords
+	# and keep input on the same clock/scoring path as keyboard and MIDI.
+	if mobile_ui and state == "playing" and event is InputEventScreenTouch and event.pressed:
+		var local = ui.get_global_transform_with_canvas().affine_inverse() * event.position
+		var hit = ui.touch_hit(local)
+		if not hit.is_empty():
+			on_action("pad", hit)
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMIDI:
 		if event.message == 9 and event.velocity > 0:
 			if state == "calibrating":

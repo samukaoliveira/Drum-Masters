@@ -13,6 +13,8 @@ const TEAL = Color("4ee4c4")
 const PURPLE = Color("a38bff")
 const GOLD = Color("ffb454")
 
+var mobile := false
+var play_tools: HBoxContainer
 var mode := "menu"
 var tab := "music"
 var panel: PanelContainer
@@ -58,12 +60,15 @@ func _ready():
 	resized.connect(_resize_panel)
 
 func _resize_panel():
+	if is_instance_valid(play_tools):
+		play_tools.position = Vector2(size.x - 476, 98)
+		play_tools.size = Vector2(420, 55)
 	if panel == null: return
 	if mode == "menu":
-		panel.position = Vector2(28, 100)
-		panel.size = Vector2(402, maxf(350, size.y - 130))
+		panel.position = Vector2(54 if mobile else 28, 100)
+		panel.size = Vector2(500 if mobile else 402, maxf(350, size.y - 130))
 	else:
-		var w = 420.0
+		var w = 540.0 if mobile else 420.0
 		var h = minf(500.0, size.y - 90.0)
 		panel.position = (size - Vector2(w, h)) * 0.5
 		panel.size = Vector2(w, h)
@@ -81,6 +86,10 @@ func style(bg: Color, border: Color, radius := 10, padding := 0) -> StyleBoxFlat
 	return s
 
 func clear_panel():
+	if is_instance_valid(play_tools):
+		remove_child(play_tools)
+		play_tools.queue_free()
+		play_tools = null
 	if panel != null:
 		remove_child(panel)
 		panel.queue_free()
@@ -108,8 +117,9 @@ func label(text: String, points := 16, color := WHITE) -> Label:
 func button(text: String, callback: Callable, selected := false, accent := TEAL) -> Button:
 	var b = Button.new()
 	b.text = text
-	b.custom_minimum_size.y = 37
-	b.add_theme_font_size_override("font_size", 15)
+	b.custom_minimum_size.y = 54 if mobile else 37
+	b.add_theme_font_size_override("font_size", 19 if mobile else 15)
+	if mobile: b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_color_override("font_color", INK if selected else WHITE)
 	b.add_theme_color_override("font_hover_color", INK)
 	b.add_theme_stylebox_override("normal", style(accent if selected else Color("222b46"), accent if selected else LINE, 8, 9))
@@ -164,8 +174,12 @@ func menu():
 		if current_song < songs.size():
 			var n = songs[current_song].chart.size()
 			body.add_child(label("%d batidas · 7 peças · MIDI GM" % n, 14, MUTED))
-		body.add_child(label("Teclas A S D F G H J ou controlador MIDI.", 14, MUTED))
-		body.add_child(label("Shift suaviza · Ctrl acentua a batida.", 13, MUTED))
+		if mobile:
+			body.add_child(label("Toque nos 7 pads quando as notas chegarem à linha.", 20, MUTED))
+			body.add_child(label("Mais perto da linha = leve; mais abaixo = forte. Dois ou mais dedos podem tocar juntos.", 16, MUTED))
+		else:
+			body.add_child(label("Teclas A S D F G H J ou controlador MIDI.", 14, MUTED))
+			body.add_child(label("Shift suaviza · Ctrl acentua a batida.", 13, MUTED))
 		add_button(body, "Assistir demonstração", "demo")
 	elif tab == "player":
 		body.add_child(label("Escolha o baterista", 18))
@@ -200,7 +214,7 @@ func menu():
 		vol.max_value = 1.0
 		vol.step = 0.05
 		vol.value = volume
-		vol.custom_minimum_size.y = 22
+		vol.custom_minimum_size.y = 42 if mobile else 22
 		vol.value_changed.connect(func(v):
 			vol_label.text = "Volume mestre  %d%%" % roundi(v * 100)
 			emit_action("volume", v))
@@ -212,7 +226,7 @@ func menu():
 		cal.max_value = 150
 		cal.step = 5
 		cal.value = calibration
-		cal.custom_minimum_size.y = 22
+		cal.custom_minimum_size.y = 42 if mobile else 22
 		cal.value_changed.connect(func(v):
 			cal_label.text = "Ajuste de entrada  %+.0f ms" % v
 			emit_action("calibration", v))
@@ -221,17 +235,21 @@ func menu():
 		add_button(body, "Calibrar com 8 batidas", "calibrate")
 		add_button(body, "Guia de bateria: %s" % ("ligado" if guide else "desligado"), "guide")
 		add_button(body, "Câmera: %s" % ("automática" if auto_camera else "manual"), "camera")
-		body.add_child(label("MIDI · %s" % (", ".join(midi_names) if not midi_names.is_empty() else "nenhum dispositivo"), 14, MUTED))
-		add_button(body, "Atualizar dispositivos", "midi_refresh")
-		body.add_child(label("Mapear pads MIDI", 16))
-		for i in range(7):
-			var mapped = str(custom_map.get(i, "GM"))
-			add_button(body, "%s · %s%s" % [MAP.NAMES[i], mapped, " · toque agora" if learning == i else ""], "learn", i, learning == i)
-		add_button(body, "Restaurar mapa GM", "reset_map")
+		if mobile:
+			body.add_child(label("MIDI externo: ainda indisponível na edição Android. A importação de músicas MIDI está disponível.", 16, MUTED))
+			add_button(body, "Alternar diagnóstico", "diagnostics")
+		else:
+			body.add_child(label("MIDI · %s" % (", ".join(midi_names) if not midi_names.is_empty() else "nenhum dispositivo"), 14, MUTED))
+			add_button(body, "Atualizar dispositivos", "midi_refresh")
+			body.add_child(label("Mapear pads MIDI", 16))
+			for i in range(7):
+				var mapped = str(custom_map.get(i, "GM"))
+				add_button(body, "%s · %s%s" % [MAP.NAMES[i], mapped, " · toque agora" if learning == i else ""], "learn", i, learning == i)
+			add_button(body, "Restaurar mapa GM", "reset_map")
 	if not notice.is_empty():
 		content.add_child(label(notice, 13, GOLD))
 	var start = add_button(content, "▶   INICIAR SESSÃO", "start", null, true)
-	start.custom_minimum_size.y = 48
+	start.custom_minimum_size.y = 64 if mobile else 48
 	queue_redraw()
 
 func loading():
@@ -246,9 +264,13 @@ func calibrating():
 	new_panel()
 	content.add_child(label("CALIBRAÇÃO", 14, TEAL))
 	content.add_child(label("Toque junto aos cliques", 25))
-	content.add_child(label("Pressione Espaço ou um pad MIDI a cada clique. Use fones para reduzir a interferência do alto-falante.", 16, MUTED))
+	content.add_child(label("Toque no botão a cada clique. Prefira fones com fio." if mobile else "Pressione Espaço ou um pad MIDI a cada clique. Use fones para reduzir a interferência do alto-falante.", 18 if mobile else 16, MUTED))
 	calibration_status = label("0 / 8 batidas", 21, TEAL)
 	content.add_child(calibration_status)
+	if mobile:
+		var tap = add_button(content, "TOCAR NO CLIQUE", "calibration_tap", null, true)
+		tap.custom_minimum_size.y = 110
+		tap.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	add_button(content, "Cancelar", "cancel_calibration")
 	queue_redraw()
 
@@ -279,7 +301,35 @@ func results():
 func playing():
 	mode = "playing"
 	clear_panel()
+	if mobile:
+		play_tools = HBoxContainer.new()
+		play_tools.add_theme_constant_override("separation", 7)
+		add_child(play_tools)
+		for item in [["←", "orbit", -0.18], ["Auto", "orbit_auto", null], ["→", "orbit", 0.18], ["FPS", "diagnostics", null], ["Pausa", "pause", null]]:
+			var b = add_button(play_tools, item[0], item[1], item[2])
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_resize_panel()
 	queue_redraw()
+
+# Geometry shared by the renderer and hit detection. The seven pads are
+# contiguous but separated visibly; no overlap or reliance on mouse events.
+func mobile_geometry() -> Dictionary:
+	var lane_width = minf(180.0, (size.x - 108.0) / 7.0)
+	var left = (size.x - lane_width * 7.0) * 0.5
+	var pad_top = size.y - 140.0
+	return {"width": lane_width, "left": left, "top": pad_top, "bottom": size.y - 24.0}
+
+func touch_hit(pos: Vector2) -> Dictionary:
+	if not mobile or mode != "playing" or demo:
+		return {}
+	var g = mobile_geometry()
+	if pos.y < g.top or pos.y >= g.bottom or pos.x < g.left or pos.x >= g.left + g.width * 7.0:
+		return {}
+	var lane = clampi(floori((pos.x - g.left) / g.width), 0, 6)
+	# Screen touch has no reliable pressure; vertical location represents dynamics.
+	var velocity = lerpf(0.40, 1.0, clampf((pos.y - g.top) / (g.bottom - g.top), 0.0, 1.0))
+	return {"lane": lane, "velocity": velocity}
+
 
 func _text(p: Vector2, text: String, sz: int, color: Color):
 	draw_string(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, color)
@@ -308,7 +358,7 @@ func _draw():
 			var x = maxf(455, w * 0.59)
 			_rect(Rect2(x - 10, h - 100, minf(310, w - x - 15), 70), Color(0.07, 0.09, 0.18, 0.86))
 			_text(Vector2(x + 3, h - 71), p.name.to_upper() + "  /  " + p.title.to_upper(), 17, p.color)
-			_text(Vector2(x + 3, h - 48), "Palco 01 · Q/E câmera · C alterna", 12, MUTED)
+			_text(Vector2(x + 3, h - 48), "Palco 01 · modo toque" if mobile else "Palco 01 · Q/E câmera · C alterna", 12, MUTED)
 	elif mode == "playing" or mode == "paused":
 		if score != null:
 			var x = maxf(300, w * 0.34)
@@ -328,7 +378,8 @@ func _draw():
 			_text(Vector2(36, 143), player_name + ("  ·  DEMO" if demo else ""), 12, TEAL)
 			var progress = clampf(now / maxf(duration, 0.1), 0.0, 1.0)
 			draw_rect(Rect2(0, 78, w * progress, 2), TEAL)
-			_draw_highway(w, h)
+			if mobile: _draw_mobile_highway(w, h)
+			else: _draw_highway(w, h)
 			if now < 0:
 				var count = ceili(-now * 2.0)
 				_text(Vector2(w * 0.5 - 56, h * 0.32), "PREPARE", 19, TEAL)
@@ -338,13 +389,14 @@ func _draw():
 				_text(Vector2(36, h * 0.40 + 25), feedback, 20, TEAL)
 				_text(Vector2(36, h * 0.40 + 46), "%+.0f ms" % (feedback_delta * 1000), 13, MUTED)
 	if debug_visible:
-		var x = w - 244
-		_rect(Rect2(x, 100, 220, 132), Color(0.06, 0.08, 0.16, 0.94))
-		_text(Vector2(x + 12, 122), "DIAGNÓSTICO  /  F3", 13, TEAL)
-		_text(Vector2(x + 12, 146), "%d FPS · %.1f ms/quadro" % [debug_fps, debug_frame_ms], 14, WHITE)
-		_text(Vector2(x + 12, 167), "Pico %.1f ms" % debug_peak_ms, 14, MUTED)
-		_text(Vector2(x + 12, 188), "Saída estimada %.1f ms" % debug_audio_ms, 14, MUTED)
-		_text(Vector2(x + 12, 209), "Toque CPU %d µs" % debug_dispatch_us, 14, MUTED)
+		var x = w - 270 if mobile else w - 244
+		var dy = 70 if mobile and mode == "playing" else 0
+		_rect(Rect2(x, 100 + dy, 220, 132), Color(0.06, 0.08, 0.16, 0.94))
+		_text(Vector2(x + 12, 122 + dy), "DIAGNÓSTICO" if mobile else "DIAGNÓSTICO  /  F3", 13, TEAL)
+		_text(Vector2(x + 12, 146 + dy), "%d FPS · %.1f ms/quadro" % [debug_fps, debug_frame_ms], 14, WHITE)
+		_text(Vector2(x + 12, 167 + dy), "Pico %.1f ms" % debug_peak_ms, 14, MUTED)
+		_text(Vector2(x + 12, 188 + dy), "Saída estimada %.1f ms" % debug_audio_ms, 14, MUTED)
+		_text(Vector2(x + 12, 209 + dy), "Toque CPU %d µs" % debug_dispatch_us, 14, MUTED)
 	if mode == "paused" or mode == "results" or mode == "loading" or mode == "calibrating":
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.07, 0.64))
 
@@ -372,3 +424,32 @@ func _draw_highway(w: float, h: float):
 		var x = left + int(n.lane) * lane_width + 7
 		var thickness = 7 + float(n.velocity) * 8
 		_rect(Rect2(x, y - thickness * 0.5, lane_width - 14, thickness), MAP.COLORS[n.lane], 4)
+
+func _draw_mobile_highway(w: float, h: float):
+	var g = mobile_geometry()
+	var lane_width: float = g.width
+	var left: float = g.left
+	var hit: float = g.top
+	var top = hit - 188.0
+	var bottom: float = g.bottom
+	draw_rect(Rect2(0, top - 10, w, h - top + 10), Color(0.035, 0.05, 0.11, 0.93))
+	for i in range(7):
+		var x = left + i * lane_width
+		draw_rect(Rect2(x + 2, top, lane_width - 4, hit - top), Color(MAP.COLORS[i], 0.10))
+		var lit = pressed_age[i] < 0.13
+		_rect(Rect2(x + 4, hit + 3, lane_width - 8, bottom - hit - 3), MAP.COLORS[i] if lit else Color(MAP.COLORS[i], 0.24), 10)
+		draw_line(Vector2(x + 10, (hit + bottom) * 0.5), Vector2(x + lane_width - 10, (hit + bottom) * 0.5), Color(MAP.COLORS[i], 0.45), 1)
+		var name = MAP.NAMES[i]
+		var text_width = font.get_string_size(name, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+		_text(Vector2(x + (lane_width - text_width) * 0.5, hit + 36), name, 20, INK if lit else WHITE)
+		_text(Vector2(x + lane_width * 0.5 - 22, bottom - 22), "forte", 15, INK if lit else MUTED)
+		draw_line(Vector2(x, top), Vector2(x, hit), LINE, 1)
+	draw_line(Vector2(left, hit), Vector2(left + lane_width * 7, hit), WHITE, 3)
+	for index in range(MAP.lower_bound(chart, now - 0.20), chart.size()):
+		var n = chart[index]
+		if n.time > now + 1.65: break
+		if n.state != 0: continue
+		var y = hit - (float(n.time) - now) / 1.65 * (hit - top)
+		var x = left + int(n.lane) * lane_width + 8
+		var thickness = 9 + float(n.velocity) * 10
+		_rect(Rect2(x, y - thickness * 0.5, lane_width - 16, thickness), MAP.COLORS[n.lane], 4)

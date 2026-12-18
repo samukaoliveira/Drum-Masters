@@ -1,6 +1,6 @@
 # Drum Masters
 
-MVP de jogo de ritmo para PC, feito em Godot 4.8 com GDScript. Toque bateria acompanhando uma partitura MIDI em um palco 3D. O baterista escolhido influencia a precisão, a velocidade, a dinâmica e a resistência da execução.
+MVP de jogo de ritmo para PC e Android, feito em Godot 4.8 com GDScript. Toque bateria acompanhando uma partitura MIDI em um palco 3D. O baterista escolhido influencia a precisão, a velocidade, a dinâmica e a resistência da execução.
 
 ![Menu e palco](docs/images/menu.webp)
 
@@ -77,3 +77,44 @@ python3 tools/generate_assets.py
 ~~~
 
 O gerador usa apenas a biblioteca padrão do Python.
+
+## Android (versão de teste 0.2.0)
+
+A edição Android usa a mesma cena, os mesmos sons originais, leitor MIDI e pontuação da versão para PC.
+Jogue em orientação horizontal. Toque nos sete pads coloridos quando as notas alcançarem a linha.
+Vários dedos podem atuar simultaneamente; a posição vertical do toque controla a intensidade simulada
+(zona próxima da linha = leve, zona inferior = forte). Não se trata de pressão medida pelo touchscreen.
+A câmera e a pausa têm botões de toque. A sessão pausa quando o aplicativo sai do primeiro plano.
+A calibração usa o botão grande para tocar junto aos cliques.
+
+O seletor de arquivos do Android permite importar arquivos MIDI; a música é copiada para o armazenamento
+privado do aplicativo. Mantêm-se as restrições de duração e canal 10 da versão PC. O Godot não disponibiliza
+nativamente a entrada MIDI de dispositivos externos no Android: esta edição ainda não suporta USB/Bluetooth MIDI.
+A renderização usa OpenGL Compatibility e geometria simplificada, sem sombras dinâmicas no Android.
+
+### Baixar APK
+
+Na aba **Actions** do repositório, abra o último workflow bem-sucedido **Build Android APK** da branch
+`android` e baixe o artefato **DrumMasters-Android**. Extraia o ZIP, abra `DrumMasters-Android.apk` no
+celular e autorize a instalação por essa fonte, se solicitado. Não precisa publicar na Play Store.
+O APK é assinado para testes; se uma compilação posterior tiver outra chave de depuração, pode ser necessário
+desinstalar a versão anterior (isso apaga os dados locais). Guarde os arquivos MIDI originais.
+
+### Compilar localmente
+
+Instale Godot 4.8 Standard e templates da mesma versão, OpenJDK 17, Android SDK com platform-tools,
+build-tools 36.1.0 e plataforma Android 36. Configure as localizações do SDK e da chave de depuração em
+Editor Settings → Export → Android. Depois:
+
+~~~bash
+godot --headless --editor --import --quit
+godot --headless --script res://tests/run_tests.gd
+godot --headless --script res://tests/mobile_session.gd
+mkdir -p build/android
+godot --headless --export-debug Android build/android/DrumMasters-Android.apk
+~~~
+
+No PC, `godot --path . -- --mobile-ui` exibe o layout móvel para inspeção.
+O teste de regressão cobre mapeamento dos pads em múltiplas proporções, dinâmica, dois toques
+independentes, pontuação, pausa, câmera, calibração e cópia privada de MIDI. O teste de latência
+real, seletor Android e desempenho 3D ainda devem ser executados em dispositivo físico.

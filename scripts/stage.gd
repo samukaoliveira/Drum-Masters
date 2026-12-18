@@ -1,6 +1,7 @@
 extends Node3D
 ## Procedural stage and articulated seated drummer. Coordinates are in metres.
 
+var mobile_quality := false
 var camera: Camera3D
 var materials = {}
 var targets: Array = []
@@ -56,7 +57,7 @@ func cylinder(parent: Node3D, pos: Vector3, top: float, bottom: float, height: f
 	mesh.top_radius = top
 	mesh.bottom_radius = bottom
 	mesh.height = height
-	mesh.radial_segments = sides
+	mesh.radial_segments = mini(sides, 20) if mobile_quality else sides
 	mesh.rings = 1
 	return shape(parent, mesh, pos, material)
 
@@ -74,7 +75,7 @@ func ring(parent: Node3D, pos: Vector3, radius: float, thickness: float, materia
 	var mesh = TorusMesh.new()
 	mesh.inner_radius = radius - thickness
 	mesh.outer_radius = radius + thickness
-	mesh.rings = 48
+	mesh.rings = 24 if mobile_quality else 48
 	mesh.ring_segments = 8
 	return shape(parent, mesh, pos, material)
 
@@ -249,7 +250,7 @@ func add_light(pos: Vector3, color: Color, energy: float, target: Vector3):
 	light.spot_range = 14
 	light.spot_angle = 52
 	light.look_at(target)
-	light.shadow_enabled = color == Color("e2eeff")
+	light.shadow_enabled = not mobile_quality and color == Color("e2eeff")
 
 func _ready():
 	var env = WorldEnvironment.new()

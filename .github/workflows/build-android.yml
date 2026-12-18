@@ -1,0 +1,96 @@
+name: Build Android APK
+on:
+  push:
+    branches: [android]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Godot and Android export templates
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot-bin
+          chmod +x /tmp/godot-bin/Godot_v4.8-stable_linux.x86_64
+          echo /tmp/godot-bin >> "$GITHUB_PATH"
+          curl -fsSL --retry 3 -o /tmp/templates.tpz https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+          python3 - <<'PY'
+          import pathlib, shutil, zipfile
+          dest = pathlib.Path.home() / '.local/share/godot/export_templates/4.8.stable'
+          dest.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile('/tmp/templates.tpz') as archive:
+              for name in ('version.txt', 'android_debug.apk', 'android_release.apk'):
+                  with archive.open('templates/' + name) as source, (dest / name).open('wb') as target:
+                      shutil.copyfileobj(source, target)
+          PY
+      - name: Configure SDK and test signing
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK unavailable}}"
+          export ANDROID_HOME="$SDK"
+          sdkmanager --install "platform-tools" "build-tools;36.1.0" "platforms;android-36"
+          mkdir -p "$HOME/.android" "$HOME/.config/godot"
+          KEYSTORE="$HOME/.android/debug.keystore"
+          if [ ! -f "$KEYSTORE" ]; then
+            keytool -genkeypair -keystore "$KEYSTORE" -storepass android -alias androiddebugkey -keypass android -dname "CN=Drum Masters Debug,O=Android,C=BR" -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$SDK"
+          export/android/debug_keystore = "$KEYSTORE"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          SETTINGS
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+      - name: Import and run regression tests
+        run: |
+          set -euo pipefail
+          GODOT=Godot_v4.8-stable_linux.x86_64
+          "$GODOT" --headless --editor --import --quit 2>&1 | tee import.log
+          ! grep -E 'SCRIPT ERROR|ERROR:' import.log
+          "$GODOT" --headless --script res://tests/run_tests.gd 2>&1 | tee tests.log
+          ! grep -E 'SCRIPT ERROR|ERROR:' tests.log
+          "$GODOT" --headless --script res://tests/mobile_session.gd 2>&1 | tee mobile.log
+          ! grep -E 'SCRIPT ERROR|ERROR:' mobile.log
+      - name: Export and verify signed APK
+        run: |
+          set -euo pipefail
+          GODOT=Godot_v4.8-stable_linux.x86_64
+          mkdir -p build/android
+          "$GODOT" --headless --export-debug Android build/android/DrumMasters-Android.apk 2>&1 | tee export.log
+          ! grep -E 'SCRIPT ERROR|ERROR:' export.log
+          APK=build/android/DrumMasters-Android.apk
+          test -s "$APK"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          TOOLS="$SDK/build-tools/36.1.0"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          "$TOOLS/aapt" dump badging "$APK" | tee badging.log
+          grep -q "com.samnat.drummasters" badging.log
+          unzip -t "$APK" > /dev/null
+          unzip -Z1 "$APK" > /tmp/apk-files.txt
+          grep -q '^lib/arm64-v8a/' /tmp/apk-files.txt
+          grep -q '^lib/armeabi-v7a/' /tmp/apk-files.txt
+          (cd build/android && sha256sum DrumMasters-Android.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DrumMasters-Android
+          path: |
+            build/android/DrumMasters-Android.apk
+            build/android/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
